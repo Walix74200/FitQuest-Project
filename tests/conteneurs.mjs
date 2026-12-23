@@ -1,8 +1,17 @@
 // Parcours complet contre les vrais conteneurs, avec un redémarrage au milieu :
 //   docker compose up -d --build --wait && node tests/conteneurs.mjs
 import assert from 'node:assert/strict';
-import { execSync } from 'node:child_process';
+import { exec } from 'node:child_process';
+import { promisify } from 'node:util';
 
+// En clair dans le résumé de GitHub, sans ouvrir le journal.
+process.on('uncaughtException', error => {
+  console.log(`::error::${error.message} ${error.cause ?? ''}`.replaceAll('\n', ' '));
+  process.exit(1);
+});
+
+// Sans bloquer le script : il doit voir le serveur fermer ses connexions pour ne pas les réutiliser.
+const shell = promisify(exec);
 const SITE = 'http://localhost:5000', today = new Date().toISOString().slice(0, 10);
 let token;
 const call = async (method, path, body) => {
@@ -25,7 +34,7 @@ assert.deepEqual([progress.xp, progress.streak], [40, 1]);
 assert.equal((await call('GET', '/workouts?type=yoga')).count, 1);
 console.log('Inscription, séances, filtres et points : bon.');
 
-execSync('docker compose restart', { stdio: 'inherit' });
-execSync('docker compose up -d --wait --wait-timeout 120', { stdio: 'inherit' });
+await shell('docker compose restart');
+await shell('docker compose up -d --wait --wait-timeout 120');
 assert.equal((await call('GET', '/auth/me')).progress.xp, 40);
 console.log('Après un redémarrage, les données et la connexion sont toujours là.');
