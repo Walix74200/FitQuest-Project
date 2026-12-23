@@ -1,95 +1,35 @@
 const Meal = require('../models/Meal');
-const User = require('../models/User');
+const progressOf = require('../progress');
 
-exports.createMeal = async (req, res) => {
-  try {
-    const { name, mealType, calories, protein, carbs } = req.body;
+const DAYS_PER_PAGE = 7;
 
-    const meal = await Meal.create({
-      user: req.userId,
-      name, mealType, calories, protein, carbs
-    });
-
-    await User.findByIdAndUpdate(req.userId, { $inc: { xp: 10 } });
-
-    const updatedUser = await User.findById(req.userId);
-    const level = Math.floor((updatedUser.xp || 0) / 100) + 1;
-    await User.findByIdAndUpdate(req.userId, { level });
-
-    res.status(201).json({ message: 'Repas ajouté ! +10 XP', meal });
-  } catch (error) {
-    res.status(500).json({ message: 'Erreur serveur', error: error.message });
-  }
+exports.create = async (req, res) => {
+  const meal = await Meal.create({ ...req.data, user: req.user._id });
+  res.status(201).json({ meal, progress: await progressOf(req.user, req.today) });
 };
 
-exports.getMeals = async (req, res) => {
-  try {
-    const { date } = req.query;
-    let filter = { user: req.userId };
-
-    if (date) {
-      const start = new Date(date);
-      start.setHours(0, 0, 0, 0);
-      const end = new Date(date);
-      end.setHours(23, 59, 59, 999);
-      filter.date = { $gte: start, $lte: end };
-    }
-
-    const meals = await Meal.find(filter).sort({ date: -1 });
-    res.json(meals);
-  } catch (error) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
+exports.ofDay = async (req, res) => {
+  res.json({ meals: await Meal.find({ user: req.user._id, day: req.data.day }).sort({ _id: 1 }) });
 };
 
-// Nouveau : historique paginé
-exports.getMealHistory = async (req, res) => {
-  try {
-    const { page = 1, limit = 5 } = req.query;
-
-    // Récupère tous les repas groupés par date
-    const meals = await Meal.find({ user: req.userId }).sort({ date: -1 });
-
-    // Grouper par jour
-    const grouped = {};
-    meals.forEach(meal => {
-      const dateKey = new Date(meal.date).toISOString().split('T')[0];
-      if (!grouped[dateKey]) {
-        grouped[dateKey] = {
-          date: dateKey,
-          meals: [],
-          totalCalories: 0,
-          totalProtein: 0,
-          totalCarbs: 0,
-        };
-      }
-      grouped[dateKey].meals.push(meal);
-      grouped[dateKey].totalCalories += meal.calories;
-      grouped[dateKey].totalProtein += meal.protein;
-      grouped[dateKey].totalCarbs += meal.carbs;
-    });
-
-    const days = Object.values(grouped).sort((a, b) =>
-      new Date(b.date) - new Date(a.date)
-    );
-
-    // Pagination
-    const total = days.length;
-    const totalPages = Math.ceil(total / limit);
-    const paginated = days.slice((page - 1) * limit, page * limit);
-
-    res.json({ days: paginated, total, totalPages, currentPage: Number(page) });
-  } catch (error) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
+exports.history = async (req, res) => {
+  const [{ days, total }] = await Meal.aggregate([
+    { $match: { user: req.user._id } },
+    { $group: { _id: '$day', meals: { $sum: 1 }, calories: { $sum: '$calories' }, protein: { $sum: '$protein' }, carbs: { $sum: '$carbs' } } },
+    { $sort: { _id: -1 } },
+    { $facet: {
+      days: [
+        { $skip: (req.data.page - 1) * DAYS_PER_PAGE }, { $limit: DAYS_PER_PAGE },
+        { $project: { _id: 0, day: '$_id', meals: 1, calories: 1, protein: 1, carbs: 1 } },
+      ],
+      total: [{ $count: 'days' }],
+    } },
+  ]);
+  res.json({ days, pages: Math.ceil((total[0]?.days ?? 0) / DAYS_PER_PAGE) });
 };
 
-exports.deleteMeal = async (req, res) => {
-  try {
-    const meal = await Meal.findOneAndDelete({ _id: req.params.id, user: req.userId });
-    if (!meal) return res.status(404).json({ message: 'Repas non trouvé' });
-    res.json({ message: 'Repas supprimé' });
-  } catch (error) {
-    res.status(500).json({ message: 'Erreur serveur' });
-  }
+exports.remove = async (req, res) => {
+  const { deletedCount } = await Meal.deleteOne({ _id: req.params.id, user: req.user._id });
+  if (!deletedCount) return res.status(404).json({ error: 'not-found' });
+  res.json({ progress: await progressOf(req.user, req.today) });
 };

@@ -1,0 +1,7 @@
+{
+  "name": "fitquest",
+  "private": true,
+  "scripts": {
+    "demo": "npm ci --prefix backend && npm ci --prefix frontend && npm run build --prefix frontend && npm run demo --prefix backend"
+  }
+}
